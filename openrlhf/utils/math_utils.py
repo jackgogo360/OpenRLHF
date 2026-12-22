@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import signal
 import threading
+import unicodedata
 from decimal import Decimal
 from math import isfinite
 
@@ -133,10 +134,39 @@ def mathd_normalize_answer(answer: str | None) -> str | None:
         return answer
 
 
+_SYMPY_SAFE_GLOBALS = {
+    "__builtins__": {},
+    "Symbol": sympy.Symbol,
+    "Integer": sympy.Integer,
+    "Float": sympy.Float,
+    "Rational": sympy.Rational,
+    "sqrt": sympy.sqrt,
+    "pi": sympy.pi,
+    "E": sympy.E,
+    "I": sympy.I,
+    "oo": sympy.oo,
+    "inf": sympy.oo,
+    "nan": sympy.nan,
+    "sin": sympy.sin,
+    "cos": sympy.cos,
+    "tan": sympy.tan,
+    "log": sympy.log,
+    "ln": sympy.log,
+    "exp": sympy.exp,
+    "abs": sympy.Abs,
+    "Abs": sympy.Abs,
+    "factorial": sympy.factorial,
+    "floor": sympy.floor,
+    "ceiling": sympy.ceiling,
+    "Mod": sympy.Mod,
+}
+
+
 def _sympy_parse(expr: str):
     py_expr = expr.replace("^", "**")
     return sympy_parser.parse_expr(
         py_expr,
+        global_dict=dict(_SYMPY_SAFE_GLOBALS),
         transformations=(sympy_parser.standard_transformations + (sympy_parser.implicit_multiplication_application,)),
     )
 
@@ -238,22 +268,27 @@ def _normalize(expr: str | None) -> str | None:
 
 BAD_SUBSTRINGS = ["^{", "^("]
 BAD_REGEXES = [r"\^[0-9]+\^", r"\^[0-9][0-9]+"]
+UNSAFE_EXPR_REGEX = re.compile(r"[\[\]'\"_;:=@\\`]|\.(?!\d)")
 TUPLE_CHARS = "()[]"
 
 
 def should_allow_eval(expr: str) -> bool:
-    if count_unknown_letters_in_expr(expr) > 2:
+    normalized = unicodedata.normalize("NFKC", expr)
+    if UNSAFE_EXPR_REGEX.search(normalized) is not None:
+        return False
+    if count_unknown_letters_in_expr(normalized) > 2:
         return False
     for bad_string in BAD_SUBSTRINGS:
-        if bad_string in expr:
+        if bad_string in normalized:
             return False
     for bad_regex in BAD_REGEXES:
-        if re.search(bad_regex, expr) is not None:
+        if re.search(bad_regex, normalized) is not None:
             return False
     return True
 
 
 def count_unknown_letters_in_expr(expr: str) -> int:
+    expr = unicodedata.normalize("NFKC", expr)
     expr = expr.replace("sqrt", "")
     expr = expr.replace("frac", "")
     letters_in_expr = {x for x in expr if x.isalpha()}
